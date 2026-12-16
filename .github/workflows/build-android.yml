@@ -48,6 +48,35 @@ jobs:
             npx cap add android
           fi
 
+      - name: Generate app icons
+        run: npx @capacitor/assets generate --android
+
+      - name: Patch AndroidManifest (portrait + AdMob app ID)
+        run: |
+          python3 - <<'EOF'
+          import xml.etree.ElementTree as ET
+          NS = 'http://schemas.android.com/apk/res/android'
+          ET.register_namespace('android', NS)
+          path = 'android/app/src/main/AndroidManifest.xml'
+          tree = ET.parse(path)
+          root = tree.getroot()
+          app = root.find('application')
+          # 縦画面固定（ネイティブ側）
+          for act in app.findall('activity'):
+              if act.get(f'{{{NS}}}name') == '.MainActivity':
+                  act.set(f'{{{NS}}}screenOrientation', 'portrait')
+          # AdMob APPLICATION_ID（Google公式テスト用。本番では自分のアプリIDに差し替え）
+          ADMOB_APP_ID = 'ca-app-pub-3940256099942544~3347511713'
+          for md in app.findall('meta-data'):
+              if md.get(f'{{{NS}}}name') == 'com.google.android.gms.ads.APPLICATION_ID':
+                  app.remove(md)
+          md = ET.SubElement(app, 'meta-data')
+          md.set(f'{{{NS}}}name', 'com.google.android.gms.ads.APPLICATION_ID')
+          md.set(f'{{{NS}}}value', ADMOB_APP_ID)
+          tree.write(path, encoding='utf-8', xml_declaration=True)
+          print('patched')
+          EOF
+
       - name: Build debug APK
         working-directory: android
         run: ./gradlew assembleDebug
