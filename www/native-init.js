@@ -110,7 +110,46 @@
   } catch (e) {}
 
   // --- 2. AdMobテスト広告 ---
+  // 広告除去の購入状態（本体は isAdsRemoved()/adsRemoved と
+  // 'dotreversi:ads-updated' イベント、refreshDotReversiBillingUI() を参照する）
+  var ADS_REMOVED_KEY = 'dotreversi.adsRemoved';
+  var adsRemoved = false;
+  try { adsRemoved = window.localStorage.getItem(ADS_REMOVED_KEY) === '1'; } catch (e) {}
+
+  function notifyAdsUpdated() {
+    try { window.dispatchEvent(new Event('dotreversi:ads-updated')); } catch (e) {}
+    try {
+      if (typeof window.refreshDotReversiBillingUI === 'function') {
+        window.refreshDotReversiBillingUI();
+      }
+    } catch (e) {}
+  }
+
+  function hideBanner() {
+    var AdMob = plugin('AdMob');
+    if (!AdMob) return;
+    var fn = AdMob.removeBanner || AdMob.hideBanner;
+    if (fn) {
+      try {
+        var p = fn.call(AdMob);
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+  }
+
+  function setAdsRemoved(value) {
+    adsRemoved = !!value;
+    try {
+      if (adsRemoved) window.localStorage.setItem(ADS_REMOVED_KEY, '1');
+      else window.localStorage.removeItem(ADS_REMOVED_KEY);
+    } catch (e) {}
+    if (window.DotReversiNative) window.DotReversiNative.adsRemoved = adsRemoved;
+    if (adsRemoved) hideBanner();
+    notifyAdsUpdated();
+  }
+
   function initAdMob() {
+    if (adsRemoved) return Promise.resolve(); // 購入済みなら広告を出さない
     var AdMob = plugin('AdMob');
     if (!AdMob) return Promise.resolve();
     return AdMob.initialize({ initializeForTesting: CONFIG.admob.testing })
@@ -126,9 +165,37 @@
       .catch(function (e) { console.warn('[native-init] AdMob:', e); });
   }
 
-  // --- 3. 課金プラグイン初期化（雛形） ---
-  // 本体側からは window.DotReversiNative.buyRemoveAds() / restorePurchases() を呼ぶ想定。
+  // --- 3. 課金（広告除去・買い切り） ---
+  // 本体側からは window.DotReversiNative.buyRemoveAds() / restorePurchases() を呼ぶ。
+  // buyRemoveAds() は成功時に true を返す（本体がその値で適用を判定する）。
   var NativePurchases = plugin('NativePurchases');
+  var REMOVE_ADS_ID = CONFIG.purchases.productIds[0];
+
+  function isValidPurchase(p) {
+    if (!p || p.productIdentifier !== REMOVE_ADS_ID) return false;
+    // Android: purchaseState が PURCHASED（または '1'）なら有効。
+    // isAcknowledged は restorePurchases() 実行後に付くため、ここでは必須にしない。
+    return p.purchaseState === 'PURCHASED' || p.purchaseState === '1' ||
+      p.purchaseState === 1 || p.purchaseState === undefined;
+  }
+
+  function checkOwned() {
+    if (!NativePurchases || !NativePurchases.getPurchases) return Promise.resolve(false);
+    return NativePurchases.getPurchases({ productType: 'inapp' })
+      .then(function (r) {
+        var list = (r && r.purchases) || [];
+        var owned = list.some(isValidPurchase);
+        // 見つかったときだけ true にする。空/失敗で既存の購入状態を消さない
+        // （サイドロード版や一時的な取得失敗で広告が復活しないように）。
+        if (owned) setAdsRemoved(true);
+        return owned;
+      })
+      .catch(function (e) {
+        console.warn('[native-init] getPurchases:', e);
+        return false;
+      });
+  }
+
   function initPurchases() {
     if (!NativePurchases) return Promise.resolve();
     return NativePurchases.isBillingSupported()
@@ -137,33 +204,61 @@
         return NativePurchases.getProducts({
           productIdentifiers: CONFIG.purchases.productIds,
           productType: 'inapp'
+        }).then(function (r2) {
+          if (r2 && r2.products) console.log('[native-init] products:', r2.products);
         });
       })
-      .then(function (r) {
-        if (r && r.products) console.log('[native-init] products:', r.products);
+      .then(function () {
+        // 起動時に未承認の購入を承認し、所有状態を反映する
+        if (NativePurchases.restorePurchases) {
+          return NativePurchases.restorePurchases().catch(function () {});
+        }
       })
+      .then(checkOwned)
       .catch(function (e) { console.warn('[native-init] purchases init:', e); });
   }
 
   window.DotReversiNative = {
     isNative: true,
+    adsRemoved: adsRemoved,
+    isAdsRemoved: function () { return adsRemoved; },
     buyRemoveAds: function () {
+      if (adsRemoved) return Promise.resolve(true);
       if (!NativePurchases) return Promise.reject(new Error('NativePurchases unavailable'));
       return NativePurchases.purchaseProduct({
-        productIdentifier: CONFIG.purchases.productIds[0],
+        productIdentifier: REMOVE_ADS_ID,
         productType: 'inapp',
         quantity: 1
+      }).then(function (tx) {
+        if (!isValidPurchase(tx)) return false;
+        // 未承認なら承認する（3日以内に承認しないと自動返金される）
+        var ack = Promise.resolve();
+        if (tx.purchaseToken && tx.isAcknowledged !== true &&
+            NativePurchases.acknowledgePurchase) {
+          ack = NativePurchases.acknowledgePurchase({ purchaseToken: tx.purchaseToken })
+            .catch(function (e) { console.warn('[native-init] acknowledge:', e); });
+        }
+        return ack.then(function () {
+          setAdsRemoved(true);
+          return true;
+        });
       });
     },
     restorePurchases: function () {
       if (!NativePurchases) return Promise.reject(new Error('NativePurchases unavailable'));
-      return NativePurchases.restorePurchases();
+      return NativePurchases.restorePurchases()
+        .then(checkOwned)
+        .then(function () { return adsRemoved; });
     }
   };
 
   function start() {
-    initAdMob();
-    initPurchases();
+    // 購入済みユーザーにバナーが一瞬出ないよう、所有確認を先に待つ（最大3秒）
+    var timeout = new Promise(function (resolve) { setTimeout(resolve, 3000); });
+    Promise.race([initPurchases(), timeout]).then(function () {
+      notifyAdsUpdated();
+      initAdMob();
+    });
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', start);

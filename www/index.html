@@ -335,6 +335,61 @@
       font-variant-numeric: tabular-nums;
     }
 
+    /* Native In-App Billing Bar (Hidden by default on Web) */
+    .native-billing-bar {
+      display: none;
+      flex-shrink: 0;
+    }
+    .native-billing-bar.visible {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .btn-buy-remove-ads {
+      width: 100%;
+      justify-content: space-between;
+      padding: 9px 12px;
+      text-align: left;
+    }
+    .btn-buy-remove-ads-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .btn-buy-remove-ads-texts {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .btn-buy-remove-ads-title {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: #FFFFFF;
+    }
+    .btn-buy-remove-ads-sub {
+      font-size: 10px;
+      font-weight: 400;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.9);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .btn-buy-remove-ads-pill {
+      background: var(--accent-yellow);
+      color: var(--ink);
+      border: 2px solid var(--ink);
+      border-radius: 4px;
+      padding: 3px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.1;
+      flex-shrink: 0;
+    }
+
     .stage-list {
       display: flex;
       flex-direction: column;
@@ -1437,6 +1492,10 @@
           <span id="select-progress-text" class="select-progress-text">CLEAR 0/10</span>
         </div>
 
+        <div id="native-billing-bar" class="native-billing-bar">
+          <button id="btn-buy-remove-ads" class="toy-btn red btn-buy-remove-ads" type="button"></button>
+        </div>
+
         <div id="stage-list" class="stage-list"></div>
       </section>
 
@@ -1626,6 +1685,7 @@
      * - All localStorage & Web Audio API calls safely wrapped in try/catch
      * - matchSessionId cancels stale timeouts cleanly on restart/navigation
      * - 10 Stages, 5 16x16 Pixel Art Characters, Coin Toss, Hidden Swipe Boss
+     * - Native Android Billing Bridge (window.DotReversiNative.buyRemoveAds)
      */
     (function () {
       'use strict';
@@ -1674,6 +1734,7 @@
         seOn: `<svg class="px-icon" viewBox="0 0 16 16"><path fill="#1E1B18" d="M2 6h3l4-3v10l-4-3H2V6z"/><path fill="#F5C23B" d="M3 7h2l3-2v6l-3-2H3V7z"/><path fill="#2F7ED8" d="M11 5h2v6h-2V5zm3-2h1v10h-1V3z"/></svg>`,
         seOff: `<svg class="px-icon" viewBox="0 0 16 16"><path fill="#6C6359" d="M2 6h3l4-3v10l-4-3H2V6z"/><path fill="#D9453A" d="M10 5h2v2h2v2h-2v2h-2V9h-1V7h1V5z"/></svg>`,
         bulb: `<svg class="px-icon" viewBox="0 0 16 16"><path fill="#1E1B18" d="M5 2h6v2h2v4h-2v3H5V8H3V4h2V2zm1 10h4v2H6v-2z"/><path fill="#FFFFFF" d="M6 3h4v2h1v3h-1v2H6V8H5V5h1V3z"/><rect fill="#F5C23B" x="7" y="5" width="2" height="4"/></svg>`,
+        crown: `<svg class="px-icon lg" viewBox="0 0 16 16"><path fill="#1E1B18" d="M1 4h2v2h2V4h2V2h2v2h2v2h2V4h2v9H1V4z"/><path fill="#F5C23B" d="M2 6h2v2h2V5h1V4h2v1h1v3h2V6h2v5H2V6z"/><rect fill="#FFFFFF" x="7" y="7" width="2" height="2"/><rect fill="#D9453A" x="3" y="8" width="2" height="2"/><rect fill="#D9453A" x="11" y="8" width="2" height="2"/></svg>`,
         retry: `<svg class="px-icon" viewBox="0 0 16 16"><path fill="#1E1B18" d="M4 3h7v2h2v6h-2v2H5v-2h6V5H5v2H3V3h1zm0 5h2v2H4V8z"/></svg>`,
         bolt: `<svg class="px-icon" viewBox="0 0 16 16"><path fill="#FFFFFF" d="M8 1h4L9 7h4l-7 8 2-6H4l4-8z"/></svg>`,
         ruleInfo: `<svg class="px-icon sm" viewBox="0 0 16 16"><rect fill="#1E1B18" x="2" y="1" width="12" height="14"/><rect fill="#F5C23B" x="3" y="2" width="10" height="12"/><rect fill="#1E1B18" x="7" y="4" width="2" height="2"/><rect fill="#1E1B18" x="7" y="7" width="2" height="5"/></svg>`,
@@ -2415,6 +2476,8 @@
         titleAnimTimer: null,
         titleAnimFrame: 0,
         testUnlockAll: false,
+        isPurchasingRemoveAds: false,
+        nativeAdsRemoved: false,
         progress: loadProgress(),
         adCallback: null,
         adTimer: null
@@ -2436,6 +2499,8 @@
         btnSeSelect: document.getElementById('btn-se-select'),
         btnSeGame: document.getElementById('btn-se-game'),
         selectProgressText: document.getElementById('select-progress-text'),
+        nativeBillingBar: document.getElementById('native-billing-bar'),
+        btnBuyRemoveAds: document.getElementById('btn-buy-remove-ads'),
         stageList: document.getElementById('stage-list'),
         btnBackSelect: document.getElementById('btn-back-select'),
         gameHeaderTitle: document.getElementById('game-header-title'),
@@ -2499,6 +2564,60 @@
         adProgressFill: document.getElementById('ad-progress-fill'),
         btnCloseAd: document.getElementById('btn-close-ad')
       };
+
+      // =========================================================================
+      // NATIVE REMOVE-ADS BILLING BRIDGE (ANDROID CAPACITOR ONLY)
+      // =========================================================================
+      function hasNativeRemoveAds() {
+        try {
+          return Boolean(
+            typeof window !== 'undefined' &&
+            window.DotReversiNative &&
+            typeof window.DotReversiNative.buyRemoveAds === 'function'
+          );
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function isNativeAdsRemoved() {
+        try {
+          if (state.nativeAdsRemoved === true) return true;
+          if (typeof window !== 'undefined' && window.DotReversiNative) {
+            const nat = window.DotReversiNative;
+            if (typeof nat.isAdsRemoved === 'function' && nat.isAdsRemoved() === true) return true;
+            if (nat.isAdsRemoved === true) return true;
+            if (nat.adsRemoved === true) return true;
+          }
+        } catch (e) {}
+        return false;
+      }
+
+      function syncNativeBillingUI() {
+        if (!dom.nativeBillingBar || !dom.btnBuyRemoveAds) return;
+
+        if (!hasNativeRemoveAds() || isNativeAdsRemoved()) {
+          dom.nativeBillingBar.classList.remove('visible');
+          return;
+        }
+
+        dom.nativeBillingBar.classList.add('visible');
+        const busy = state.isPurchasingRemoveAds;
+        dom.btnBuyRemoveAds.disabled = busy;
+        dom.btnBuyRemoveAds.innerHTML = `
+          <span class="btn-buy-remove-ads-left">
+            ${UI_ICONS.crown}
+            <span class="btn-buy-remove-ads-texts">
+              <span class="btn-buy-remove-ads-title">${busy ? '購入処理中...' : '広告を削除'}</span>
+              <span class="btn-buy-remove-ads-sub">バナー・全画面広告を非表示</span>
+            </span>
+          </span>
+          <span class="btn-buy-remove-ads-pill">${busy ? '...' : '購入'}</span>
+        `;
+      }
+
+      // Expose refresh hook for native-init.js
+      window.refreshDotReversiBillingUI = syncNativeBillingUI;
 
       function saveClearBadge(stageId, tierKey) {
         if (!state.progress[stageId]) state.progress[stageId] = {};
@@ -2665,6 +2784,7 @@
         dom.screenGame.classList.toggle('active', name === 'game');
         if (name === 'select') {
           BgmEngine.setMode('lobby');
+          syncNativeBillingUI();
           renderStageList();
         } else {
           BgmEngine.setMode(state.lateEntered ? 'late' : 'battle');
@@ -4105,6 +4225,43 @@
           showToast(state.testUnlockAll ? '全10ステージ＆隠しイノビットを解放しました' : '全解放モードをOFFにしました', 1500);
         });
 
+        if (dom.btnBuyRemoveAds) {
+          dom.btnBuyRemoveAds.addEventListener('click', () => {
+            if (!hasNativeRemoveAds() || state.isPurchasingRemoveAds) return;
+            SoundEngine.playClick();
+            state.isPurchasingRemoveAds = true;
+            syncNativeBillingUI();
+
+            try {
+              const res = window.DotReversiNative.buyRemoveAds();
+              if (res && typeof res.then === 'function') {
+                res
+                  .then((val) => {
+                    if (val === true || isNativeAdsRemoved()) {
+                      state.nativeAdsRemoved = true;
+                      showToast('広告削除が適用されました', 2000);
+                    }
+                  })
+                  .catch(() => {})
+                  .finally(() => {
+                    state.isPurchasingRemoveAds = false;
+                    syncNativeBillingUI();
+                  });
+              } else {
+                if (res === true || isNativeAdsRemoved()) {
+                  state.nativeAdsRemoved = true;
+                  showToast('広告削除が適用されました', 2000);
+                }
+                state.isPurchasingRemoveAds = false;
+                syncNativeBillingUI();
+              }
+            } catch (e) {
+              state.isPurchasingRemoveAds = false;
+              syncNativeBillingUI();
+            }
+          });
+        }
+
         const onToggleBgm = () => { BgmEngine.toggle(); syncHeaderButtons(); };
         const onToggleSe = () => { SoundEngine.toggle(); syncHeaderButtons(); };
         dom.btnBgmSelect.addEventListener('click', onToggleBgm);
@@ -4177,6 +4334,9 @@
             cb();
           }
         });
+
+        document.addEventListener('deviceready', syncNativeBillingUI);
+        window.addEventListener('dotreversi:ads-updated', syncNativeBillingUI);
       }
 
       // Initialize cleanly on load
@@ -4184,6 +4344,7 @@
         FxEngine.init(dom.fxCanvas);
         bindEvents();
         syncHeaderButtons();
+        syncNativeBillingUI();
         startTitleAnimation();
         renderStageList();
       });
